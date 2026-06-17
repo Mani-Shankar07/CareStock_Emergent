@@ -414,7 +414,13 @@ function ScanWorkflow({ setView, settings }) {
   async function startCamera() {
     setCameraError('')
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: 'environment',
+          width: { ideal: 3840 },
+          height: { ideal: 2160 },
+        }
+      })
       streamRef.current = stream
       if (videoRef.current) { videoRef.current.srcObject = stream; await videoRef.current.play() }
       setCameraOn(true)
@@ -425,10 +431,18 @@ function ScanWorkflow({ setView, settings }) {
 
   function capturePhoto() {
     if (!videoRef.current) return
-    const v = videoRef.current; const canvas = canvasRef.current || document.createElement('canvas')
-    canvas.width = v.videoWidth || 1280; canvas.height = v.videoHeight || 720
-    canvas.getContext('2d').drawImage(v, 0, 0, canvas.width, canvas.height)
-    setImageDataUrl(canvas.toDataURL('image/jpeg', 0.85)); stopCamera()
+    const v = videoRef.current
+    const canvas = canvasRef.current || document.createElement('canvas')
+    // Capture 100% of the raw frame at native resolution, preserving aspect ratio
+    const w = v.videoWidth
+    const h = v.videoHeight
+    if (!w || !h) { toast.error('Camera not ready yet'); return }
+    canvas.width = w
+    canvas.height = h
+    const ctx = canvas.getContext('2d')
+    ctx.drawImage(v, 0, 0, w, h)
+    setImageDataUrl(canvas.toDataURL('image/jpeg', 0.92))
+    stopCamera()
   }
   function onFile(e) {
     const f = e.target.files?.[0]; if (!f) return
@@ -473,11 +487,11 @@ function ScanWorkflow({ setView, settings }) {
               </select>
               <span className="text-xs text-slate-400">Configure additional scanners in Settings</span>
             </div>
-            <div className="aspect-video w-full rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 overflow-hidden grid place-items-center relative">
-              {imageDataUrl ? <img src={imageDataUrl} alt="captured" className="object-contain w-full h-full" />
-                : cameraOn ? <video ref={videoRef} className="w-full h-full object-cover" playsInline muted />
+            <div className="w-full rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 overflow-auto grid place-items-center relative min-h-[320px] max-h-[75vh]">
+              {imageDataUrl ? <img src={imageDataUrl} alt="captured" className="object-contain max-w-full h-auto w-auto max-h-[72vh]" />
+                : cameraOn ? <video ref={videoRef} className="w-full h-auto max-h-[72vh] object-contain bg-black" playsInline muted />
                 : (<div className="text-center text-slate-400 p-8"><Camera className="h-12 w-12 mx-auto mb-3 opacity-50" /><p className="font-medium text-slate-600">Live scanner preview</p><p className="text-sm">Start the camera or upload an invoice image</p></div>)}
-              {cameraOn && (<div className="absolute inset-x-0 bottom-3 flex justify-center"><Button onClick={capturePhoto} size="lg" className="rounded-full h-14 w-14 p-0 bg-white text-slate-900 hover:bg-slate-100 shadow-lg ring-4 ring-white/40"><div className="h-10 w-10 rounded-full border-2 border-slate-900" /></Button></div>)}
+              {cameraOn && (<div className="sticky bottom-3 flex justify-center pointer-events-none w-full"><Button onClick={capturePhoto} size="lg" className="rounded-full h-14 w-14 p-0 bg-white text-slate-900 hover:bg-slate-100 shadow-lg ring-4 ring-white/40 pointer-events-auto"><div className="h-10 w-10 rounded-full border-2 border-slate-900" /></Button></div>)}
             </div>
             <canvas ref={canvasRef} className="hidden" />
             {cameraError && <div className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-md p-2">{cameraError}</div>}
