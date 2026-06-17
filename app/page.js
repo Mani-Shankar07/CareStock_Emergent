@@ -15,7 +15,7 @@ import {
   ScanLine, Stethoscope, ShieldCheck, LogOut, Camera, Upload, Loader2, CheckCircle2,
   Package, AlertTriangle, Snowflake, TrendingDown, TrendingUp, Calendar, Receipt, Plus,
   Search, Sparkles, Activity, Boxes, ClipboardList, Settings as SettingsIcon, FileBarChart,
-  Printer, Trash2, IndianRupee, ArrowDown, ArrowUp, Zap, Tag, Building2, Layers
+  Printer, Trash2, IndianRupee, ArrowDown, ArrowUp, Zap, Tag, Building2, Layers, RotateCw
 } from 'lucide-react'
 
 const T = {
@@ -446,7 +446,40 @@ function ScanWorkflow({ setView, settings }) {
   }
   function onFile(e) {
     const f = e.target.files?.[0]; if (!f) return
-    const r = new FileReader(); r.onload = () => { setImageDataUrl(String(r.result)); stopCamera() }; r.readAsDataURL(f)
+    // EXIF-aware decode: createImageBitmap with imageOrientation 'from-image' applies any EXIF rotation
+    // so the canvas/preview always shows the document in its correct upright orientation.
+    ;(async () => {
+      try {
+        const bitmap = await createImageBitmap(f, { imageOrientation: 'from-image' })
+        const c = document.createElement('canvas')
+        c.width = bitmap.width
+        c.height = bitmap.height
+        c.getContext('2d').drawImage(bitmap, 0, 0)
+        setImageDataUrl(c.toDataURL('image/jpeg', 0.92))
+        bitmap.close && bitmap.close()
+      } catch {
+        // Fallback: plain FileReader if createImageBitmap fails
+        const r = new FileReader()
+        r.onload = () => setImageDataUrl(String(r.result))
+        r.readAsDataURL(f)
+      }
+      stopCamera()
+    })()
+  }
+  function rotate90() {
+    if (!imageDataUrl) return
+    const img = new Image()
+    img.onload = () => {
+      const c = document.createElement('canvas')
+      c.width = img.height
+      c.height = img.width
+      const ctx = c.getContext('2d')
+      ctx.translate(c.width, 0)
+      ctx.rotate(Math.PI / 2)
+      ctx.drawImage(img, 0, 0)
+      setImageDataUrl(c.toDataURL('image/jpeg', 0.92))
+    }
+    img.src = imageDataUrl
   }
   async function runScan() {
     if (!imageDataUrl) return
@@ -505,6 +538,7 @@ function ScanWorkflow({ setView, settings }) {
               )}
               {imageDataUrl && (<>
                 <Button variant="outline" onClick={() => setImageDataUrl(null)}>Retake</Button>
+                <Button variant="outline" onClick={rotate90} title="Rotate 90°"><RotateCw className="h-4 w-4 mr-2" /> Rotate 90°</Button>
                 <Button onClick={runScan} size="lg" className="bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700"><Sparkles className="h-4 w-4 mr-2" /> Scan with AI</Button>
               </>)}
             </div>
@@ -625,7 +659,7 @@ function DispensingPage({ setView, settings }) {
   const [patientPhone, setPatientPhone] = useState('')
   const [notes, setNotes] = useState('')
   const [cart, setCart] = useState([])
-  const [discountPct, setDiscountPct] = useState(0)
+  const [discountPct, setDiscountPct] = useState('')
   const [payment, setPayment] = useState('Cash')
   const [loading, setLoading] = useState(false)
   const [resultInvoice, setResultInvoice] = useState(null)
@@ -658,7 +692,8 @@ function DispensingPage({ setView, settings }) {
   function removeCart(idx) { setCart(c => c.filter((_, i) => i !== idx)) }
 
   const subtotal = useMemo(() => cart.reduce((s, x) => s + (Number(x.quantity) || 0) * (Number(x.unit_price) || 0), 0), [cart])
-  const discountAmt = (subtotal * (Number(discountPct) || 0)) / 100
+  const discountPctNum = Number(discountPct) || 0
+  const discountAmt = (subtotal * discountPctNum) / 100
   const total = subtotal - discountAmt
 
   async function checkout() {
@@ -668,13 +703,39 @@ function DispensingPage({ setView, settings }) {
     try {
       const { invoice } = await api('/dispensing', {
         method: 'POST',
-        body: JSON.stringify({ notes, patient_name: patientName, patient_phone: patientPhone, items: cart.map(c => ({ inventory_id: c.inventory_id, quantity: c.quantity, unit_price: c.unit_price })), discount_pct: discountPct, payment_method: payment })
+        body: JSON.stringify({ notes, patient_name: patientName, patient_phone: patientPhone, items: cart.map(c => ({ inventory_id: c.inventory_id, quantity: c.quantity, unit_price: c.unit_price })), discount_pct: discountPctNum, payment_method: payment })
       })
-      setResultInvoice(invoice); setCart([]); setNotes(''); setPatientName(''); setPatientPhone(''); setDiscountPct(0); setPayment('Cash')
+      setResultInvoice(invoice); setCart([]); setNotes(''); setPatientName(''); setPatientPhone(''); setDiscountPct(''); setPayment('Cash')
     } catch (e) { toast.error(e.message) } finally { setLoading(false) }
   }
 
   function printInvoice() { window.print() }
+
+  // If invoice was just created, show the finalised printable invoice on-screen
+  if (resultInvoice) {
+    return (
+      <div className="max-w-4xl mx-auto">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 print:hidden">
+          <div className="flex items-center gap-2">
+            <div className="h-9 w-9 rounded-full bg-emerald-50 grid place-items-center"><CheckCircle2 className="h-5 w-5 text-emerald-600" /></div>
+            <div>
+              <div className="font-semibold text-slate-900">Invoice saved</div>
+              <div className="text-xs text-slate-500">{resultInvoice.invoice_number} · {fmt(resultInvoice.total, sym)} ({resultInvoice.payment_method})</div>
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={() => setResultInvoice(null)}>New invoice</Button>
+            <Button onClick={() => setView('dashboard')} variant="outline">Done</Button>
+            <Button onClick={printInvoice} className="bg-teal-600 hover:bg-teal-700"><Printer className="h-4 w-4 mr-2" /> Print / Save PDF</Button>
+          </div>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+          <FinalisedInvoice inv={resultInvoice} settings={settings} sym={sym} />
+        </div>
+        <p className="mt-3 text-xs text-slate-500 text-center print:hidden">Tip: in the browser print dialog, choose "Save as PDF" as the destination to keep a digital copy.</p>
+      </div>
+    )
+  }
 
   return (
     <div className="max-w-6xl mx-auto">
@@ -771,9 +832,17 @@ function DispensingPage({ setView, settings }) {
               <Row label="Subtotal" value={fmt(subtotal, sym)} />
               <div className="space-y-1.5">
                 <Label className="text-xs">Discount (%)</Label>
-                <Input type="number" min="0" max="100" step="0.5" value={discountPct} onChange={e => setDiscountPct(Number(e.target.value))} className="h-9" />
+                <Input
+                  type="number" min="0" max="100" step="1"
+                  inputMode="numeric"
+                  value={discountPct}
+                  onChange={e => setDiscountPct(e.target.value.replace(/[^0-9.]/g, ''))}
+                  onFocus={e => e.target.select()}
+                  placeholder="0"
+                  className="h-9"
+                />
               </div>
-              <Row label={`Discount (${discountPct}%)`} value={`− ${fmt(discountAmt, sym)}`} muted />
+              <Row label={`Discount (${discountPctNum}%)`} value={`− ${fmt(discountAmt, sym)}`} muted />
               <div className="border-t pt-3 flex items-baseline justify-between">
                 <span className="text-sm text-slate-600">Total</span>
                 <span className="text-2xl font-bold text-teal-700">{fmt(total, sym)}</span>
@@ -792,79 +861,85 @@ function DispensingPage({ setView, settings }) {
         </div>
       </div>
 
-      {/* Printable invoice */}
-      {resultInvoice && <PrintableInvoice inv={resultInvoice} settings={settings} sym={sym} />}
-
-      <Dialog open={!!resultInvoice} onOpenChange={(o) => !o && setResultInvoice(null)}>
-        <DialogContent className="max-w-md print:hidden">
-          <DialogHeader>
-            <div className="h-14 w-14 rounded-full bg-emerald-50 grid place-items-center mb-2"><CheckCircle2 className="h-8 w-8 text-emerald-600" /></div>
-            <DialogTitle>Invoice created</DialogTitle><DialogDescription>Saved to records.</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-1.5 text-sm">
-            <div className="flex justify-between"><span className="text-slate-500">Invoice #</span><span className="font-mono font-medium">{resultInvoice?.invoice_number}</span></div>
-            <div className="flex justify-between"><span className="text-slate-500">Total</span><span className="font-bold text-teal-700">{fmt(resultInvoice?.total, sym)}</span></div>
-            <div className="flex justify-between"><span className="text-slate-500">Payment</span><span>{resultInvoice?.payment_method}</span></div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setResultInvoice(null)}>Close</Button>
-            <Button onClick={printInvoice} className="bg-teal-600 hover:bg-teal-700"><Printer className="h-4 w-4 mr-2" /> Print invoice</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* Printable/finalised invoice now displayed inline above when resultInvoice is set */}
     </div>
   )
 }
 function Row({ label, value, muted }) { return <div className="flex justify-between items-center text-sm"><span className="text-slate-500">{label}</span><span className={muted ? 'text-slate-500' : 'font-medium'}>{value}</span></div> }
 
-function PrintableInvoice({ inv, settings, sym }) {
+function FinalisedInvoice({ inv, settings, sym }) {
   return (
-    <div className="hidden print:block p-8 text-slate-900">
-      <div className="flex justify-between items-start border-b-2 border-slate-900 pb-4 mb-6">
+    <div className="p-8 md:p-12 text-slate-900 bg-white print:p-8" id="printable-invoice">
+      <div className="flex justify-between items-start border-b-2 border-slate-900 pb-5 mb-6">
         <div>
-          <h1 className="text-2xl font-bold">{settings?.clinic_name || 'Clinic'}</h1>
-          <div className="text-sm text-slate-700 mt-1">{settings?.clinic_address}</div>
-          {settings?.clinic_phone && <div className="text-sm">Tel: {settings.clinic_phone}</div>}
-          {settings?.clinic_email && <div className="text-sm">{settings.clinic_email}</div>}
+          <div className="flex items-center gap-2 mb-2">
+            <div className="h-10 w-10 rounded-lg bg-gradient-to-br from-teal-500 to-emerald-600 grid place-items-center"><Stethoscope className="h-5 w-5 text-white" /></div>
+            <h1 className="text-2xl font-bold">{settings?.clinic_name || 'Clinic'}</h1>
+          </div>
+          <div className="text-sm text-slate-700">{settings?.clinic_address}</div>
+          {settings?.clinic_phone && <div className="text-sm text-slate-700">Tel: {settings.clinic_phone}</div>}
+          {settings?.clinic_email && <div className="text-sm text-slate-700">{settings.clinic_email}</div>}
+          {settings?.tax_id && <div className="text-xs text-slate-500 mt-1">GSTIN/Tax ID: {settings.tax_id}</div>}
         </div>
         <div className="text-right">
-          <div className="text-3xl font-bold">INVOICE</div>
-          <div className="text-sm mt-1">{inv.invoice_number}</div>
-          <div className="text-sm">{new Date(inv.created_at).toLocaleString()}</div>
+          <div className="text-3xl font-bold tracking-tight">INVOICE</div>
+          <div className="text-sm mt-2 font-mono">{inv.invoice_number}</div>
+          <div className="text-sm text-slate-600">{new Date(inv.created_at).toLocaleString()}</div>
         </div>
       </div>
-      <div className="mb-4">
-        <div className="text-sm text-slate-600">Patient</div>
-        <div className="font-semibold">{inv.patient_name || '—'}</div>
-        {inv.patient_phone && <div className="text-sm">{inv.patient_phone}</div>}
+      <div className="grid grid-cols-2 gap-6 mb-6">
+        <div>
+          <div className="text-xs uppercase tracking-wide text-slate-500 font-medium mb-1">Patient</div>
+          <div className="font-semibold text-base">{inv.patient_name || 'Walk-in customer'}</div>
+          {inv.patient_phone && <div className="text-sm text-slate-700">{inv.patient_phone}</div>}
+        </div>
+        <div className="text-right">
+          <div className="text-xs uppercase tracking-wide text-slate-500 font-medium mb-1">Payment</div>
+          <div className="font-semibold">{inv.payment_method}</div>
+        </div>
       </div>
       <table className="w-full border-collapse text-sm">
         <thead>
           <tr className="bg-slate-100 text-left">
-            <th className="p-2 border">#</th><th className="p-2 border">Item</th><th className="p-2 border">Batch</th><th className="p-2 border text-right">Qty</th><th className="p-2 border text-right">Rate</th><th className="p-2 border text-right">Total</th>
+            <th className="p-2.5 border border-slate-300 w-10">#</th>
+            <th className="p-2.5 border border-slate-300">Item</th>
+            <th className="p-2.5 border border-slate-300">Batch</th>
+            <th className="p-2.5 border border-slate-300">Expiry</th>
+            <th className="p-2.5 border border-slate-300 text-right w-16">Qty</th>
+            <th className="p-2.5 border border-slate-300 text-right w-24">Rate</th>
+            <th className="p-2.5 border border-slate-300 text-right w-28">Amount</th>
           </tr>
         </thead>
         <tbody>
           {(inv.items || []).map((it, i) => (
             <tr key={i}>
-              <td className="p-2 border">{i + 1}</td>
-              <td className="p-2 border">{it.name}{it.dosage ? ` (${it.dosage})` : ''}</td>
-              <td className="p-2 border">{it.batch_number || '—'}</td>
-              <td className="p-2 border text-right">{it.quantity}</td>
-              <td className="p-2 border text-right">{fmt(it.unit_price, sym)}</td>
-              <td className="p-2 border text-right">{fmt(it.line_total, sym)}</td>
+              <td className="p-2.5 border border-slate-300">{i + 1}</td>
+              <td className="p-2.5 border border-slate-300">{it.name}{it.dosage ? <span className="text-slate-500"> · {it.dosage}</span> : ''}</td>
+              <td className="p-2.5 border border-slate-300 font-mono text-xs">{it.batch_number || '—'}</td>
+              <td className="p-2.5 border border-slate-300 text-xs">{it.expiry_date || '—'}</td>
+              <td className="p-2.5 border border-slate-300 text-right">{it.quantity}</td>
+              <td className="p-2.5 border border-slate-300 text-right">{fmt(it.unit_price, sym)}</td>
+              <td className="p-2.5 border border-slate-300 text-right font-medium">{fmt(it.line_total, sym)}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      <div className="mt-6 ml-auto w-72 space-y-1 text-sm">
-        <div className="flex justify-between"><span>Subtotal</span><span>{fmt(inv.subtotal, sym)}</span></div>
-        <div className="flex justify-between"><span>Discount ({inv.discount_pct}%)</span><span>− {fmt(inv.discount_amount, sym)}</span></div>
-        <div className="flex justify-between border-t-2 border-slate-900 pt-2 font-bold text-lg"><span>TOTAL</span><span>{fmt(inv.total, sym)}</span></div>
-        <div className="flex justify-between text-slate-600 pt-1"><span>Payment</span><span>{inv.payment_method}</span></div>
+      <div className="mt-6 flex justify-end">
+        <div className="w-80 space-y-1.5 text-sm">
+          <div className="flex justify-between"><span className="text-slate-600">Subtotal</span><span>{fmt(inv.subtotal, sym)}</span></div>
+          <div className="flex justify-between"><span className="text-slate-600">Discount ({inv.discount_pct || 0}%)</span><span>− {fmt(inv.discount_amount, sym)}</span></div>
+          <div className="flex justify-between border-t-2 border-slate-900 pt-2 mt-2 font-bold text-lg"><span>TOTAL</span><span>{fmt(inv.total, sym)}</span></div>
+        </div>
       </div>
-      {inv.notes && (<div className="mt-6 pt-4 border-t"><div className="text-sm font-semibold mb-1">Notes</div><div className="text-sm whitespace-pre-wrap">{inv.notes}</div></div>)}
-      <div className="mt-12 pt-4 border-t text-center text-xs text-slate-500">Thank you for visiting {settings?.clinic_name}. Get well soon.</div>
+      {inv.notes && (
+        <div className="mt-8 pt-4 border-t border-slate-200">
+          <div className="text-xs uppercase tracking-wide text-slate-500 font-medium mb-1">Notes</div>
+          <div className="text-sm whitespace-pre-wrap text-slate-700">{inv.notes}</div>
+        </div>
+      )}
+      <div className="mt-12 pt-4 border-t border-slate-200 text-center text-xs text-slate-500">
+        Thank you for visiting {settings?.clinic_name || 'our clinic'}. Get well soon.
+      </div>
     </div>
   )
 }

@@ -143,7 +143,9 @@ code {
 @media print {
   body { background: white !important; }
   .print\:hidden { display: none !important; }
-  .print\:block { display: block !important; }
-  header, nav, .container > main > div > div:not(.print\:block) { display: none !important; }
+  /* When a printable-invoice element exists, show only it on the printed page */
+  body:has(#printable-invoice) > *:not(:has(#printable-invoice)) { display: none !important; }
+  #printable-invoice { display: block !important; position: absolute; inset: 0; padding: 0 !important; }
+  header, nav { display: none !important; }
   @page { margin: 1cm; }
 }
